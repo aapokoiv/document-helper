@@ -6,4 +6,6 @@
 |       | 3 | Doc input api started |
 | 13.11 | 2 | postgres docker instance started |
 |       | 3 | Api dockerfile and connection to postgres |
-| total | 10   | | 
+| 14.11 | 1 | RustFS object storage initialized with docker |
+|       | 2 | RustFS S3 bucket creation and signed upload url function |
+| total | 10   | |
