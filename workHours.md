@@ -8,4 +8,6 @@
 |       | 3 | Api dockerfile and connection to postgres |
 | 14.11 | 1 | RustFS object storage initialized with docker |
 |       | 2 | RustFS S3 bucket creation and signed upload url function |
-| total | 10   | |
+| 22.11 | 3 | Refactoring app startup to work with storage |
+|       | 1 | Connecting the storage to the api for a upload link |
+| total | 17 | |
