@@ -10,4 +10,6 @@
 |       | 2 | RustFS S3 bucket creation and signed upload url function |
 | 22.11 | 3 | Refactoring app startup to work with storage |
 |       | 1 | Connecting the storage to the api for a upload link |
-| total | 17 | |
+| 23.11 | 4 | Testing the upload and implementing upload completion verification |
+|       | 1 | Research into rabbitmq |
+| total | 21 | |

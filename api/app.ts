@@ -8,7 +8,7 @@ import config from './utils/config'
 
 interface Dependencies {
   documents: DocumentRepository
-  storage: Pick<Storage, 'createUploadUrl'>
+  storage: Pick<Storage, 'createUploadUrl' | 'getUploadMetadata'>
 }
 
 export const createApp = ({ documents, storage }: Dependencies) => {
@@ -27,6 +27,7 @@ export const createApp = ({ documents, storage }: Dependencies) => {
     contentType: z.literal('application/pdf'),
     sizeBytes: z.number().int().positive().max(config.MAX_UPLOAD_SIZE_BYTES),
   }).strict()
+  const documentIdParam = z.uuid()
 
   app.post('/documents/uploads', async (req, res) => {
     const result = uploadRequest.safeParse(req.body)
@@ -53,7 +54,6 @@ export const createApp = ({ documents, storage }: Dependencies) => {
       contentType: input.contentType,
       expectedSizeBytes: input.sizeBytes,
       storageKey,
-      status: 'pending_upload',
       uploadExpiresAt,
     })
 
@@ -62,10 +62,60 @@ export const createApp = ({ documents, storage }: Dependencies) => {
       upload: {
         method: 'PUT',
         url,
-        headers: { 'Content-Type': input.contentType },
+        headers: { 'Content-Type': input.contentType, 'If-None-Match': '*' },
         expiresInSeconds,
       },
     })
+  })
+
+  app.post('/documents/:id/complete-upload', async (req, res) => {
+    const id = documentIdParam.safeParse(req.params.id)
+    if (!id.success) {
+      res.status(400).json({ error: 'INVALID_DOCUMENT_ID' })
+      return
+    }
+
+    const document = await documents.findById(id.data)
+    if (!document) {
+      res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' })
+      return
+    }
+
+    const completed = { documentId: document.id, status: 'uploaded' }
+    if (document.status === 'uploaded') {
+      res.json(completed)
+      return
+    }
+
+    let object: Awaited<ReturnType<Storage['getUploadMetadata']>>
+    try {
+      object = await storage.getUploadMetadata(document.storageKey)
+    } catch (error) {
+      console.error('Could not inspect stored upload:', error)
+      res.status(503).json({ error: 'STORAGE_UNAVAILABLE' })
+      return
+    }
+
+    if (!object) {
+      res.status(409).json({ error: 'UPLOAD_NOT_FOUND' })
+      return
+    }
+    if (object.sizeBytes !== document.expectedSizeBytes || object.contentType !== document.contentType) {
+      res.status(422).json({ error: 'UPLOAD_METADATA_MISMATCH' })
+      return
+    }
+
+    const updated = await documents.markUploaded(document.id, {
+      uploadedAt: new Date(),
+      actualSizeBytes: object.sizeBytes,
+      storageEtag: object.etag,
+    })
+    if (!updated && (await documents.findById(document.id))?.status !== 'uploaded') {
+      res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' })
+      return
+    }
+
+    res.json(completed)
   })
 
   const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
