@@ -1,7 +1,9 @@
 import { S3Client } from '@aws-sdk/client-s3'
 import type { Config } from './config'
 
-export const createS3Clients = (config: Config) => {
+type S3Config = Pick<Config, 'S3_REGION' | 'S3_ACCESS_KEY' | 'S3_SECRET_KEY' | 'S3_INTERNAL_ENDPOINT' | 'S3_PUBLIC_ENDPOINT'>
+
+export const createS3Clients = (config: S3Config) => {
   const common = {
     region: config.S3_REGION,
     credentials: {
@@ -9,7 +11,6 @@ export const createS3Clients = (config: Config) => {
       secretAccessKey: config.S3_SECRET_KEY,
     },
     forcePathStyle: true,
-    // The upload body is supplied later by the caller, not by the signer.
     requestChecksumCalculation: 'WHEN_REQUIRED' as const,
   }
 

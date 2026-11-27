@@ -12,4 +12,6 @@
 |       | 1 | Connecting the storage to the api for a upload link |
 | 23.11 | 4 | Testing the upload and implementing upload completion verification |
 |       | 1 | Research into rabbitmq |
-| total | 21 | |
+| 29.11 | 5 | RabbitMQ initialization, first message queue and config refactors |
+|       | 3 | First message consumer (validator) implemented and connected |
+| total | 30 | |

@@ -5,6 +5,17 @@ services:
     restart: "no"
     environment:
       NODE_ENV: development
-    volumes:
+    volumes: &dev-volumes
       - ./api:/app/api:ro
       - ./tsconfig.json:/app/tsconfig.json:ro
+
+  outbox-relay:
+    build:
+      dockerfile: api/dev.Dockerfile
+    command: ["./node_modules/.bin/tsx", "api/workers/outbox-relay.ts"]
+    volumes: *dev-volumes
+
+  pdf-validator:
+    build:
+      dockerfile: api/dev.Dockerfile
+    volumes: *dev-volumes

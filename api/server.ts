@@ -1,10 +1,11 @@
 import createApp from './app'
-import config from './utils/config'
+import { readApiConfig } from './utils/config'
 import pg from 'pg'
 import { createDocumentRepository } from './db/repository'
 import { createStorage } from './storage'
 import { createS3Clients } from './utils/s3'
 
+const config = readApiConfig()
 const pool = new pg.Pool({ connectionString: config.DATABASE_URL })
 const clients = createS3Clients(config)
 const storage = createStorage(clients, config)
@@ -14,7 +15,7 @@ const start = async () => {
   await storage.initialize()
 
   const documents = createDocumentRepository(pool)
-  const app = createApp({ documents, storage })
+  const app = createApp({ documents, storage, config })
   const server = app.listen(config.API_PORT, () => {
     console.log(`server running on port ${config.API_PORT}`)
   })

@@ -1,4 +1,4 @@
-import { HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException } from '@aws-sdk/client-s3'
+import { GetObjectCommand, HeadBucketCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import type { createS3Clients } from './utils/s3'
 import type { Config } from './utils/config'
@@ -8,7 +8,6 @@ export const createStorage = (
   config: Pick<Config, 'S3_BUCKET' | 'UPLOAD_URL_EXPIRES_SECONDS'>,
 ) => ({
   async initialize() {
-    // Signing is local, so explicitly check that storage and its bucket exist.
     await internalS3.send(new HeadBucketCommand({ Bucket: config.S3_BUCKET }))
   },
   async createUploadUrl(contentType: string, key: string) {
@@ -43,6 +42,15 @@ export const createStorage = (
       }
       throw error
     }
+  },
+  async openUpload(key: string, etag: string | null, abortSignal: AbortSignal) {
+    const object = await internalS3.send(new GetObjectCommand({
+      Bucket: config.S3_BUCKET,
+      Key: key,
+      IfMatch: etag ?? undefined,
+    }), { abortSignal })
+    if (!object.Body) throw new Error('Storage returned no upload body')
+    return object.Body.transformToWebStream()
   },
 })
 

@@ -4,14 +4,15 @@ import { z } from 'zod'
 import type { Storage } from './storage'
 import type { DocumentRepository } from './db/schema.js'
 
-import config from './utils/config'
+import type { Config } from './utils/config'
 
 interface Dependencies {
   documents: DocumentRepository
   storage: Pick<Storage, 'createUploadUrl' | 'getUploadMetadata'>
+  config: Pick<Config, 'MAX_UPLOAD_SIZE_BYTES' | 'UPLOAD_URL_EXPIRES_SECONDS'>
 }
 
-export const createApp = ({ documents, storage }: Dependencies) => {
+export const createApp = ({ documents, storage, config }: Dependencies) => {
   const app = express()
 
   app.use(express.json())
@@ -81,9 +82,8 @@ export const createApp = ({ documents, storage }: Dependencies) => {
       return
     }
 
-    const completed = { documentId: document.id, status: 'uploaded' }
-    if (document.status === 'uploaded') {
-      res.json(completed)
+    if (document.status !== 'pending_upload') {
+      res.json({ documentId: document.id, status: document.status })
       return
     }
 
@@ -105,17 +105,17 @@ export const createApp = ({ documents, storage }: Dependencies) => {
       return
     }
 
-    const updated = await documents.markUploaded(document.id, {
+    const status = await documents.markUploaded(document.id, {
       uploadedAt: new Date(),
       actualSizeBytes: object.sizeBytes,
       storageEtag: object.etag,
     })
-    if (!updated && (await documents.findById(document.id))?.status !== 'uploaded') {
+    if (!status) {
       res.status(404).json({ error: 'DOCUMENT_NOT_FOUND' })
       return
     }
 
-    res.json(completed)
+    res.json({ documentId: document.id, status })
   })
 
   const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {

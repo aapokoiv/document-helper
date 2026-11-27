@@ -15,3 +15,11 @@ COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 3000
 CMD ["node", "dist/server.js"]
+
+FROM production AS validator
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends qpdf && rm -rf /var/lib/apt/lists/*
+USER node
+CMD ["node", "dist/workers/pdf-validator.js"]
+
+FROM production AS api
