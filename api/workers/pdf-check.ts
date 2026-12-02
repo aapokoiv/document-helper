@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import type { Document, ValidationResult } from '../db/schema'
-import type { Storage } from '../storage'
+import { isConcreteStorageEtag, UploadIdentityMismatch, type Storage } from '../storage'
 
 const exec = promisify(execFile)
 class UploadSizeMismatch extends Error {}
@@ -21,12 +21,16 @@ export const checkPdf = async (
   if (expectedBytes === null || expectedBytes <= 0 || expectedBytes > maxUploadBytes) {
     return { status: 'rejected', reason: 'INVALID_UPLOAD_SIZE' }
   }
+  const etag = document.storageEtag
+  if (!isConcreteStorageEtag(etag)) {
+    return { status: 'validation_failed', reason: 'UPLOAD_IDENTITY_UNAVAILABLE' }
+  }
 
   const dir = await mkdtemp(join(tmpdir(), 'document-validation-'))
   const path = join(dir, 'upload.pdf')
   try {
     const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(30_000)])
-    const upload = await storage.openUpload(document.storageKey, document.storageEtag, signal)
+    const upload = await storage.openUpload(document.storageKey, etag, signal)
     await pipeline(upload, async function* (chunks: AsyncIterable<Uint8Array>) {
       let bytes = 0
       for await (const chunk of chunks) {
@@ -48,6 +52,7 @@ export const checkPdf = async (
     return { status: 'validated' }
   } catch (error) {
     if (error instanceof UploadSizeMismatch) return { status: 'rejected', reason: 'UPLOAD_SIZE_MISMATCH' }
+    if (error instanceof UploadIdentityMismatch) return { status: 'rejected', reason: 'UPLOAD_IDENTITY_MISMATCH' }
     throw error
   } finally {
     await rm(dir, { recursive: true, force: true })

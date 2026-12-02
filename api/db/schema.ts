@@ -34,7 +34,7 @@ type PendingDocument = Pick<typeof documents.$inferInsert, 'id' | 'filename' | '
 type VerifiedUpload = {
   uploadedAt: Date
   actualSizeBytes: number
-  storageEtag: string | null
+  storageEtag: string
 }
 
 export interface DocumentRepository {

@@ -1,16 +1,17 @@
 import type { EventEmitter } from 'node:events'
 import { connect, type Channel, type ChannelModel } from 'amqplib'
 import type { RabbitmqConfig } from '../utils/config'
-import { uploadedEvent } from './events'
+import { extractedEvent, uploadedEvent, validatedEvent, type DocumentEventType } from './events'
 
 export const documentsExchange = 'documents'
 export const validationQueue = 'documents.pdf-validation'
-const deadLetterQueue = `${validationQueue}.dead`
+export const extractionQueue = 'documents.pdf-extraction'
+export const extractionCompletedQueue = 'documents.extraction-completed'
 
-export const declareValidationTopology = async (channel: Channel) => {
-  await channel.assertExchange(documentsExchange, 'topic', { durable: true })
+const declareDocumentQueue = async (channel: Channel, queue: string, event: DocumentEventType) => {
+  const deadLetterQueue = `${queue}.dead`
   await channel.assertQueue(deadLetterQueue, { durable: true })
-  await channel.assertQueue(validationQueue, {
+  await channel.assertQueue(queue, {
     durable: true,
     arguments: {
       'x-queue-type': 'quorum',
@@ -20,7 +21,18 @@ export const declareValidationTopology = async (channel: Channel) => {
       'x-overflow': 'reject-publish',
     },
   })
-  await channel.bindQueue(validationQueue, documentsExchange, uploadedEvent)
+  await channel.bindQueue(queue, documentsExchange, event)
+}
+
+export const declareValidationTopology = async (channel: Channel) => {
+  await channel.assertExchange(documentsExchange, 'topic', { durable: true })
+  await declareDocumentQueue(channel, validationQueue, uploadedEvent)
+}
+
+export const declareDocumentTopology = async (channel: Channel) => {
+  await declareValidationTopology(channel)
+  await declareDocumentQueue(channel, extractionQueue, validatedEvent)
+  await declareDocumentQueue(channel, extractionCompletedQueue, extractedEvent)
 }
 
 export const runBrokerProcess = async (config: RabbitmqConfig, run: (session: {

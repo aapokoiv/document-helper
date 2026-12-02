@@ -3,13 +3,14 @@ import type { ConfirmChannel } from 'amqplib'
 import pg from 'pg'
 import { createOutboxRepository } from '../db/repository'
 import type { outboxEvents } from '../db/schema'
-import { uploadedEvent } from '../messaging/events'
-import { declareValidationTopology, documentsExchange, runBrokerProcess } from '../messaging/rabbitmq'
+import { declareDocumentTopology, documentsExchange, runBrokerProcess } from '../messaging/rabbitmq'
 import { readRelayConfig } from '../utils/config'
 
 const publish = async (channel: ConfirmChannel, event: typeof outboxEvents.$inferSelect) => {
   let returned = false
-  const onReturn = () => { returned = true }
+  const onReturn = (message: { properties: { messageId?: string } }) => {
+    if (message.properties.messageId === event.id) returned = true
+  }
   channel.on('return', onReturn)
   const deadline = AbortSignal.timeout(5000)
   let onTimeout: (() => void) | undefined
@@ -25,7 +26,7 @@ const publish = async (channel: ConfirmChannel, event: typeof outboxEvents.$infe
         messageId: event.id,
         contentType: 'application/json',
         persistent: true,
-        mandatory: event.routingKey === uploadedEvent,
+        mandatory: true,
       }, error => {
         if (error) reject(error)
         else if (returned) reject(new Error(`Event ${event.id} was not routed`))
@@ -47,7 +48,7 @@ const main = async () => {
       pool.on('error', fail)
       const channel = await connection.createConfirmChannel()
       watch(channel)
-      await declareValidationTopology(channel)
+      await declareDocumentTopology(channel)
       while (!signal.aborted) {
         if (!await outbox.publishNext(event => publish(channel, event))) {
           await delay(500, undefined, { signal }).catch(error => {

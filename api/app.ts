@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import express, { type ErrorRequestHandler } from 'express'
 import { z } from 'zod'
-import type { Storage } from './storage'
+import { isConcreteStorageEtag, type Storage } from './storage'
 import type { DocumentRepository } from './db/schema.js'
 
 import type { Config } from './utils/config'
@@ -102,6 +102,10 @@ export const createApp = ({ documents, storage, config }: Dependencies) => {
     }
     if (object.sizeBytes !== document.expectedSizeBytes || object.contentType !== document.contentType) {
       res.status(422).json({ error: 'UPLOAD_METADATA_MISMATCH' })
+      return
+    }
+    if (!isConcreteStorageEtag(object.etag)) {
+      res.status(503).json({ error: 'UPLOAD_IDENTITY_UNAVAILABLE' })
       return
     }
 
