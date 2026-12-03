@@ -6,7 +6,7 @@ import { extractedEvent, uploadedEvent, validatedEvent, type DocumentEventType }
 export const documentsExchange = 'documents'
 export const validationQueue = 'documents.pdf-validation'
 export const extractionQueue = 'documents.pdf-extraction'
-export const extractionCompletedQueue = 'documents.extraction-completed'
+export const postExtractionQueue = 'documents.post-extraction'
 
 const declareDocumentQueue = async (channel: Channel, queue: string, event: DocumentEventType) => {
   const deadLetterQueue = `${queue}.dead`
@@ -32,7 +32,7 @@ export const declareValidationTopology = async (channel: Channel) => {
 export const declareDocumentTopology = async (channel: Channel) => {
   await declareValidationTopology(channel)
   await declareDocumentQueue(channel, extractionQueue, validatedEvent)
-  await declareDocumentQueue(channel, extractionCompletedQueue, extractedEvent)
+  await declareDocumentQueue(channel, postExtractionQueue, extractedEvent)
 }
 
 export const runBrokerProcess = async (config: RabbitmqConfig, run: (session: {

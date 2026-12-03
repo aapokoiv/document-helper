@@ -66,6 +66,19 @@ services:
       rustfs:
         condition: service_started
 
+  docling-worker:
+    build:
+      context: ./workers/docling
+    init: true
+    restart: unless-stopped
+    environment:
+      <<: *broker-environment
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      outbox-relay:
+        condition: service_started
+
   rabbitmq:
     image: rabbitmq:4.2
     restart: unless-stopped

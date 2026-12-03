@@ -14,4 +14,6 @@
 |       | 1 | Research into rabbitmq |
 | 29.11 | 5 | RabbitMQ initialization, first message queue and config refactors |
 |       | 3 | First message consumer (validator) implemented and connected |
-| total | 30 | |
+| 2.12  | 2 | RabbitMQ testing and exploring, few fixes and config decoupling |
+| 3.12  | 3 | Docling worker mock connected to rabbitmq messaging |
+| total | 32 | |
