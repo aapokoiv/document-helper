@@ -21,7 +21,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "test:docling": "tsx tests/upload-to-docling.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1168.0",

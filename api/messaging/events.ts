@@ -10,3 +10,10 @@ export const documentEvent = z.object({
   documentId: z.uuid(),
   occurredAt: z.iso.datetime(),
 }).strict()
+
+export const documentExtractedEvent = documentEvent.extend({
+  artifact: z.object({
+    bucket: z.string().min(1),
+    key: z.string().min(1),
+  }).strict(),
+})
