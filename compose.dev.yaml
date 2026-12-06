@@ -19,3 +19,9 @@ services:
     build:
       dockerfile: api/dev.Dockerfile
     volumes: *dev-volumes
+
+  summary-worker:
+    build:
+      dockerfile: api/dev.Dockerfile
+    command: ["./node_modules/.bin/tsx", "api/workers/summary-worker.ts"]
+    volumes: *dev-volumes

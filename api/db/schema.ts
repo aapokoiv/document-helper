@@ -1,6 +1,6 @@
-import { bigint, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { bigint, index, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
-import type { DocumentEventType } from '../messaging/events'
+import type { DocumentEventType, SummaryEventDetails } from '../messaging/events'
 
 export const documents = pgTable('documents', {
   id: uuid('id').primaryKey(),
@@ -21,9 +21,18 @@ export const outboxEvents = pgTable('outbox_events', {
   id: uuid('id').primaryKey(),
   documentId: uuid('document_id').notNull().references(() => documents.id),
   routingKey: text('routing_key').$type<DocumentEventType>().notNull(),
+  details: jsonb('details').$type<SummaryEventDetails>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   publishedAt: timestamp('published_at', { withTimezone: true }),
 }, table => [index('outbox_unpublished_idx').on(table.createdAt, table.id).where(sql`${table.publishedAt} IS NULL`)])
+
+export const documentSummaries = pgTable('document_summaries', {
+  extractionEventId: uuid('extraction_event_id').primaryKey(),
+  documentId: uuid('document_id').notNull().references(() => documents.id),
+  storageBucket: text('storage_bucket').notNull(),
+  storageKey: text('storage_key').notNull(),
+  completedAt: timestamp('completed_at', { withTimezone: true }).notNull(),
+}, table => [index('document_summaries_document_idx').on(table.documentId)])
 
 export type Document = typeof documents.$inferSelect
 export type ValidationResult =

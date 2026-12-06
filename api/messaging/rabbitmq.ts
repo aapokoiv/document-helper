@@ -1,12 +1,13 @@
 import type { EventEmitter } from 'node:events'
 import { connect, type Channel, type ChannelModel } from 'amqplib'
 import type { RabbitmqConfig } from '../utils/config'
-import { extractedEvent, uploadedEvent, validatedEvent, type DocumentEventType } from './events'
+import { extractedEvent, summarizedEvent, uploadedEvent, validatedEvent, type DocumentEventType } from './events'
 
 export const documentsExchange = 'documents'
 export const validationQueue = 'documents.pdf-validation'
 export const extractionQueue = 'documents.pdf-extraction'
 export const postExtractionQueue = 'documents.post-extraction'
+export const summaryCompletedQueue = 'documents.summary-completed'
 
 const declareDocumentQueue = async (channel: Channel, queue: string, event: DocumentEventType) => {
   const deadLetterQueue = `${queue}.dead`
@@ -33,6 +34,7 @@ export const declareDocumentTopology = async (channel: Channel) => {
   await declareValidationTopology(channel)
   await declareDocumentQueue(channel, extractionQueue, validatedEvent)
   await declareDocumentQueue(channel, postExtractionQueue, extractedEvent)
+  await declareDocumentQueue(channel, summaryCompletedQueue, summarizedEvent)
 }
 
 export const runBrokerProcess = async (config: RabbitmqConfig, run: (session: {

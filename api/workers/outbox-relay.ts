@@ -3,10 +3,15 @@ import type { ConfirmChannel } from 'amqplib'
 import pg from 'pg'
 import { createOutboxRepository } from '../db/repository'
 import type { outboxEvents } from '../db/schema'
+import { documentSummarizedEvent, summarizedEvent } from '../messaging/events'
 import { declareDocumentTopology, documentsExchange, runBrokerProcess } from '../messaging/rabbitmq'
 import { readRelayConfig } from '../utils/config'
 
 const publish = async (channel: ConfirmChannel, event: typeof outboxEvents.$inferSelect) => {
+  const envelope = { eventId: event.id, documentId: event.documentId, occurredAt: event.createdAt.toISOString() }
+  const payload = event.routingKey === summarizedEvent
+    ? documentSummarizedEvent.parse({ ...event.details, ...envelope })
+    : envelope
   let returned = false
   const onReturn = (message: { properties: { messageId?: string } }) => {
     if (message.properties.messageId === event.id) returned = true
@@ -18,12 +23,9 @@ const publish = async (channel: ConfirmChannel, event: typeof outboxEvents.$infe
     await new Promise<void>((resolve, reject) => {
       onTimeout = () => reject(new Error(`Timed out confirming event ${event.id}`))
       deadline.addEventListener('abort', onTimeout, { once: true })
-      channel.publish(documentsExchange, event.routingKey, Buffer.from(JSON.stringify({
-        eventId: event.id,
-        documentId: event.documentId,
-        occurredAt: event.createdAt.toISOString(),
-      })), {
+      channel.publish(documentsExchange, event.routingKey, Buffer.from(JSON.stringify(payload)), {
         messageId: event.id,
+        correlationId: event.details?.extractionEventId,
         contentType: 'application/json',
         persistent: true,
         mandatory: true,

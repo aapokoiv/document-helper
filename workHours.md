@@ -18,4 +18,5 @@
 | 3.12  | 3 | Docling worker mock connected to rabbitmq messaging |
 | 4.12  | 4 | Actual docling extraction implemented |
 | 6.12  | 1 | Testing the full pipeline |
-| total | 40 | |
+|       | 4 | AI summary mock connected to rabbitmq after extraction |
+| total | 44 | |
