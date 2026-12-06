@@ -17,13 +17,14 @@ const uploadResponse = z.object({
 })
 
 const artifactResponse = z.object({ schema_name: z.literal('DoclingDocument') })
+const defaultTimeoutSeconds = '360'
 
 const request = async (step: string, url: string, options: RequestInit, showErrorBody = true) => {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30_000) })
     .catch((error: Error) => { throw new Error(`${step}: ${error.message}`) })
   if (!response.ok) {
-    const body = await response.text()
-    throw new Error(`${step}: HTTP ${response.status}${showErrorBody && body ? ` — ${body}` : ''}`)
+    const body = showErrorBody ? await response.text() : await response.body?.cancel()
+    throw new Error(`${step}: HTTP ${response.status}${body ? ` — ${body}` : ''}`)
   }
   return response
 }
@@ -32,13 +33,14 @@ const main = async () => {
   const { values } = parseArgs({
     options: {
       input: { type: 'string' },
-      'timeout-seconds': { type: 'string', default: '180' },
+      'timeout-seconds': { type: 'string', default: defaultTimeoutSeconds },
       help: { type: 'boolean', short: 'h' },
     },
   })
   if (values.help) {
     console.log('Usage: npm run test:docling -- [--input <pdf>] [--timeout-seconds <seconds>]')
-    console.log('Defaults: tests/test.pdf and 180 seconds to wait for extraction.')
+    console.log(`Defaults: tests/test.pdf and ${defaultTimeoutSeconds} seconds to wait for extraction.`)
+    console.log('Run from the repo root with the Compose stack running and host-accessible settings in .env.')
     return
   }
 
@@ -78,8 +80,10 @@ const main = async () => {
     })
     const { documentId, upload } = uploadResponse.parse(await created.json())
     console.log(`Uploading ${input} as document ${documentId}`)
-    await request('Upload PDF', upload.url, { method: upload.method, headers: upload.headers, body: pdf }, false)
-    await request('Complete upload', `${api}/documents/${documentId}/complete-upload`, { method: 'POST' })
+    const uploaded = await request('Upload PDF', upload.url, { method: upload.method, headers: upload.headers, body: pdf, redirect: 'error' }, false)
+    await uploaded.body?.cancel()
+    const completed = await request('Complete upload', `${api}/documents/${documentId}/complete-upload`, { method: 'POST' })
+    await completed.body?.cancel()
     console.log('Upload confirmed. Waiting for Docling extraction…')
 
     const signal = AbortSignal.timeout(timeoutMs)
@@ -87,7 +91,8 @@ const main = async () => {
     try {
       while (!signal.aborted) {
         const { rows: [document] } = await db.query<{ status: string, validation_reason: string | null }>(
-          'SELECT status, validation_reason FROM documents WHERE id = $1', [documentId],
+          'SELECT status, validation_reason FROM documents WHERE id = $1',
+          [documentId],
         )
         if (!document) throw new Error(`Document ${documentId} not found in the configured database`)
         status = document.status

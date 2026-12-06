@@ -17,4 +17,5 @@
 | 2.12  | 2 | RabbitMQ testing and exploring, few fixes and config decoupling |
 | 3.12  | 3 | Docling worker mock connected to rabbitmq messaging |
 | 4.12  | 4 | Actual docling extraction implemented |
-| total | 39 | |
+| 6.12  | 1 | Testing the full pipeline |
+| total | 40 | |
