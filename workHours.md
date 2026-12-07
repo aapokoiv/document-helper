@@ -19,4 +19,5 @@
 | 4.12  | 4 | Actual docling extraction implemented |
 | 6.12  | 1 | Testing the full pipeline |
 |       | 4 | AI summary mock connected to rabbitmq after extraction |
-| total | 44 | |
+| 7.12  | 2 | Experimenting with rabbitmq failures and restarts |
+| total | 46 | |
