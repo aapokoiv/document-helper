@@ -20,4 +20,5 @@
 | 6.12  | 1 | Testing the full pipeline |
 |       | 4 | AI summary mock connected to rabbitmq after extraction |
 | 7.12  | 2 | Experimenting with rabbitmq failures and restarts |
-| total | 46 | |
+| 8.12  | 3 | Slow consumer experimentation and experiment result persistence |
+| total | 49 | |

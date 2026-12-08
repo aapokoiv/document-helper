@@ -1,6 +1,6 @@
 # Document Helper experiments
 
-This runner implements the full-pipeline smoke check and **P0: RabbitMQ stopped before upload confirmation**.
+The runner supports the full-pipeline smoke check, **P0: broker outage**, and **P1: slow summary consumer**.
 
 ## Set up the experiment stack
 
@@ -25,24 +25,48 @@ Run the commands below from `document-helper/`, using Node 24, Git, and Docker w
 
    The first image build may take a while. If the smoke check reports zero consumers or missing queues just after startup, check `docker compose -f compose.yaml -p dochelper-exp ps -a` and the service logs before retrying.
 
-## Run and record
+## Run
 
 ```sh
 npx --no-install tsx experiments/run.ts smoke --input tests/test.pdf --project dochelper-exp
 npx --no-install tsx experiments/run.ts p0 --input tests/test.pdf --project dochelper-exp --allow-broker-stop
 ```
 
-- Start with `smoke`: it verifies the full pipeline, including the mock `summary.json` and matching `docling.json`. P0 also runs its own unmeasured warm-up. Warm-up may take longer on a cold Docling cache. Use `--timeout-seconds` to adjust the warm-up/control summary wait (default 360 s).
+- Start with `smoke`: it verifies the full pipeline, including the mock `summary.json` and matching `docling.json`. Each invocation starts with an unmeasured warm-up. Warm-up may take longer on a cold Docling cache. Use `--timeout-seconds` to adjust the warm-up/control summary wait (default 360 s).
 - P0 submits a healthy control, lets the queues drain, then prepares a fresh upload and PUTs the same PDF **before** stopping RabbitMQ. It confirms the upload while the broker is stopped, samples the database immediately and again about five seconds after reading the confirmation response, and starts the same broker container. The result and broker-health observations use `--recovery-seconds` (default 180 s) from the start command. Artifact reads have a separate deadline.
-- The preflight requires zero ready/unacknowledged messages and one consumer on each of `documents.pdf-validation`, `documents.pdf-extraction`, and `documents.post-extraction`, plus no unpublished outbox rows. `documents.summary-completed` has no consumer and is excluded. The script does not purge messages. Run commands sequentially; if feasible, run P0 once more with identical settings and keep both outputs.
+- The preflight requires zero ready/unacknowledged messages and one consumer on each of `documents.pdf-validation`, `documents.pdf-extraction`, and `documents.post-extraction`, plus no unpublished outbox rows. `documents.summary-completed` has no consumer and is excluded. The script does not purge messages. Run commands sequentially.
+
+### P1: slow summary consumer
+
+Start with this pilot:
+
+```sh
+npx --no-install tsx experiments/run.ts p1 --input tests/test.pdf --project dochelper-exp --batch 5 --normal-ms 1500 --slow-ms 15000
+```
+
+The runner recreates only `summary-worker` for each condition, verifies the effective delay and the consumer, then prepares and PUTs the whole batch before confirming it concurrently. It samples the work queues about every two seconds and polls the batch's database rows about once a second. `--timeout-seconds` also sets the per-burst deadline for observing results and drain; summary artifact checks have a separate deadline. If drain cannot be confirmed after a submitted burst, the next condition isn't started.
+
+If the pilot shows no queue buildup, you can retry it with a longer `--slow-ms` (up to 60000) or a smaller PDF. A zero sampled backlog is a valid outcome. Keep the fixture, burst size, and delays identical for the comparison runs. Use `--reverse` to run a second pair with the slow condition first:
+
+```sh
+npx --no-install tsx experiments/run.ts p1 --input tests/test.pdf --project dochelper-exp --batch 5 --normal-ms 1500 --slow-ms 15000 --reverse
+```
+
+Each invocation prints an `experiments/results/…` directory with `run.json`, `events.jsonl`, `results.csv`, and `summary.md`. Events are written as the run progresses; CSV and Markdown are generated when it exits. Use the same CLI for smoke, pilots, and comparison runs.
 
 ### If something fails
 
-Keep the evidence directory before retrying. Don't restart workers during the recovery window. Workers may exit and be restarted by the stack's `unless-stopped` policy; that is part of the tested deployment. If you have to restart anything yourself, record the UTC time, command, and what happened afterward as a manual intervention. On a handled failure or Ctrl+C the runner attempts to start RabbitMQ if it may still be stopped. If the runner is killed or cleanup fails, restore the broker yourself and check status:
+Don't restart services while the runner is observing the experiment. Workers may exit and be restarted by the stack's `unless-stopped` policy during P0. On a handled failure or Ctrl+C, the runner attempts to restore RabbitMQ for P0 or the original summary worker setting for P1. If the runner is killed or cleanup fails, restore the affected service yourself:
 
 ```sh
 docker compose -f compose.yaml -p dochelper-exp start rabbitmq
+```
+
+For P1, replace `1500` below with the pre-run delay (`runtime.summaryMockDelayMs` in `run.json`):
+
+```sh
+SUMMARY_MOCK_DELAY_MS=1500 docker compose -f compose.yaml -p dochelper-exp up -d --no-deps --force-recreate --no-build summary-worker
 docker compose -f compose.yaml -p dochelper-exp ps -a
 ```
 
-Review logs before sharing them and keep `.env` private. When finished, `docker compose -f compose.yaml -p dochelper-exp down` stops and removes the containers but preserves the volumes and local evidence.
+When finished, `docker compose -f compose.yaml -p dochelper-exp down` stops and removes the containers but preserves the volumes and local evidence.

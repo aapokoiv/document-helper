@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { arch, availableParallelism, platform, release, totalmem } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,9 +12,11 @@ import { GetObjectCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s
 import dotenv from 'dotenv'
 import { Pool } from 'pg'
 import { z } from 'zod'
+import { writeEvidence, type Condition, type Job, type P0, type Run, type Stamp, type Summary } from './evidence'
 
 const root = resolve(__dirname, '..')
 const pollMs = 1000
+const queuePollMs = 2000
 const holdMs = 5000
 const ioMs = 30_000
 const uploadRoutingKey = 'document.uploaded.v1'
@@ -23,27 +25,8 @@ const workers = ['outbox-relay', 'pdf-validator', 'docling-worker', 'summary-wor
 const exec = promisify(execFile)
 const stamp = () => ({ utc: new Date().toISOString(), monotonicMs: performance.now() })
 const message = (error: unknown) => error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-type Stamp = ReturnType<typeof stamp>
-type Confirmation = {
-  started: Stamp
-  bodyRead?: Stamp
-  durationMs?: number
-  httpStatus?: number
-  returnedStatus?: string
-  apiError?: string
-  accepted: boolean
-}
 type Outbox = { id: string, document_id: string, routing_key: string, created_at: string, published_at: string | null }
-type Summary = { document_id: string, extraction_event_id: string, storage_bucket: string, storage_key: string, completed_at: string }
 type DocState = { id: string, status: string, validation_reason: string | null, outbox: Outbox[], summaries: Summary[] }
-type Job = {
-  phase: 'warmup' | 'healthy' | 'outage'
-  documentId?: string
-  confirmation?: Confirmation
-  result?: { firstSeen: Stamp, observedMs: number | null, row: Summary }
-  artifacts?: { summary?: boolean, extraction?: boolean }
-  error?: string
-}
 
 const uploadResponse = z.object({
   documentId: z.uuid(),
@@ -53,10 +36,10 @@ const confirmationResponse = z.object({ documentId: z.uuid(), status: z.string()
 const expectedSummary = z.object({ mock: z.literal(true), summary: z.literal('This is a mock summary.') })
 const expectedExtraction = z.object({ schema_name: z.literal('DoclingDocument') })
 
-const seconds = (value: string, name: string) => {
+const integer = (value: string, name: string, min: number, max: number) => {
   const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 3600) throw new Error(`${name} must be an integer from 1 to 3600`)
-  return parsed * 1000
+  if (!/^\d+$/.test(value) || !Number.isInteger(parsed) || parsed < min || parsed > max) throw new Error(`${name} must be an integer from ${min} to ${max}`)
+  return parsed
 }
 
 const main = async () => {
@@ -68,21 +51,32 @@ const main = async () => {
       'allow-broker-stop': { type: 'boolean' },
       'timeout-seconds': { type: 'string', default: '360' },
       'recovery-seconds': { type: 'string', default: '180' },
+      batch: { type: 'string' },
+      'normal-ms': { type: 'string' },
+      'slow-ms': { type: 'string' },
+      reverse: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   })
   if (values.help) {
-    console.log('Usage: npx --no-install tsx experiments/run.ts <smoke|p0> --project <isolated-name> [--input <pdf>] [--timeout-seconds 360] [--recovery-seconds 180] [--allow-broker-stop]')
+    console.log('Usage: npx --no-install tsx experiments/run.ts <smoke|p0|p1> --project <isolated-name> [--input <pdf>] [--timeout-seconds 360]\n'
+      + 'P0: --allow-broker-stop [--recovery-seconds 180]\n'
+      + 'P1: [--batch 5] [--normal-ms 1500] [--slow-ms 15000] [--reverse]')
     return
   }
-  if ((mode !== 'smoke' && mode !== 'p0') || rest.length) throw new Error('Choose smoke or p0; see --help')
+  if ((mode !== 'smoke' && mode !== 'p0' && mode !== 'p1') || rest.length) throw new Error('Choose smoke, p0, or p1; see --help')
   const project = values.project
   if (!project || !/^[a-z0-9][a-z0-9_-]*$/.test(project) || project === 'document-helper') {
     throw new Error('Pass --project with an isolated Compose project name other than document-helper')
   }
   if (mode === 'p0' && !values['allow-broker-stop']) throw new Error('P0 requires --allow-broker-stop')
-  const timeoutMs = seconds(values['timeout-seconds'], '--timeout-seconds')
-  const recoveryMs = seconds(values['recovery-seconds'], '--recovery-seconds')
+  if (mode !== 'p1' && (values.batch || values['normal-ms'] || values['slow-ms'] || values.reverse)) throw new Error('Batch options are for P1 only')
+  const timeoutMs = integer(values['timeout-seconds'], '--timeout-seconds', 1, 3600) * 1000
+  const recoveryMs = integer(values['recovery-seconds'], '--recovery-seconds', 1, 3600) * 1000
+  const batch = integer(values.batch ?? '5', '--batch', 1, 50)
+  const normalMs = integer(values['normal-ms'] ?? '1500', '--normal-ms', 0, 60_000)
+  const slowMs = integer(values['slow-ms'] ?? '15000', '--slow-ms', 0, 60_000)
+  if (slowMs <= normalMs) throw new Error('--slow-ms must be greater than --normal-ms')
   const input = resolve(values.input)
 
   const base = join(root, 'experiments/results')
@@ -91,7 +85,7 @@ const main = async () => {
   const output = await mkdtemp(join(base, `${runStarted.utc.replace(/[:.]/g, '-')}-${mode}-`))
   console.log(`Evidence: ${output}`)
   const trace = (kind: string, details: object = {}) => {
-    appendFileSync(join(output, 'trace.jsonl'), `${JSON.stringify({ ...stamp(), kind, ...details })}\n`)
+    appendFileSync(join(output, 'events.jsonl'), `${JSON.stringify({ ...stamp(), kind, ...details })}\n`)
   }
   const stopped = new AbortController()
   const interrupt = (signal: NodeJS.Signals) => stopped.abort(new Error(`Interrupted by ${signal}`))
@@ -99,31 +93,102 @@ const main = async () => {
   process.on('SIGTERM', interrupt)
 
   const deadline = (ms: number) => AbortSignal.any([stopped.signal, AbortSignal.timeout(ms)])
-  const compose = (args: string[], ms = ioMs, signal?: AbortSignal) => {
+  const compose = (args: string[], ms = ioMs, signal?: AbortSignal, env = process.env) => {
     const command = ['compose', '-f', 'compose.yaml', '--project-name', project, ...args]
-    return exec('docker', command, { cwd: root, timeout: ms, signal, maxBuffer: 8 * 1024 * 1024 })
+    return exec('docker', command, { cwd: root, env, timeout: ms, signal, maxBuffer: 8 * 1024 * 1024 })
   }
   const jobs: Job[] = [{ phase: 'warmup' }]
-  const experiment: {
-    brokerStopped?: Stamp
-    immediateUnpublished?: boolean
-    heldUnpublished?: boolean
-    brokerStillStopped?: boolean
-    uploadEventId?: string
-    startRequested?: Stamp
-    brokerReady?: Stamp
-    publicationSeen?: { firstSeen: Stamp, publishedAt: string }
-    startToObservedResultMs?: number
-    cleanup?: 'restored' | 'failed'
-  } = {}
+  const experiment: P0 = {}
+  const conditions: Condition[] = mode === 'p1' ? [
+    { phase: 'normal', delayMs: normalMs, status: 'not_run' },
+    { phase: 'slow', delayMs: slowMs, status: 'not_run' },
+  ] : []
+  if (values.reverse) conditions.reverse()
+  if (mode === 'p0') jobs.push({ phase: 'healthy' }, { phase: 'outage' })
+  for (const { phase } of conditions) for (let slot = 1; slot <= batch; slot++) jobs.push({ phase, slot })
+  const run: Run = {
+    mode,
+    project,
+    runStarted,
+    status: 'running',
+    settings: { timeoutMs, recoveryMs, pollMs, holdMs, ioMs, ...(mode === 'p1' ? { batch, queuePollMs, order: conditions.map(c => c.phase) } : {}) },
+    jobs,
+    p0: mode === 'p0' ? experiment : undefined,
+    p1: mode === 'p1' ? { conditions } : undefined,
+  }
+  const saveRun = async () => {
+    const path = join(output, 'run.json')
+    await writeFile(`${path}.tmp`, `${JSON.stringify(run, null, 2)}\n`)
+    await rename(`${path}.tmp`, path)
+  }
+  trace('run_started', { mode, project, settings: run.settings })
   let brokerId: string | undefined
   let restoreNeeded = false
+  let restoreSummaryDelay: number | undefined
   let db: Pool | undefined
   let storage: S3Client | undefined
   let failure: string | undefined
 
+  const readSummaryDelay = async (signal: AbortSignal) => {
+    const { stdout } = await compose(['exec', '-T', 'summary-worker', 'printenv', 'SUMMARY_MOCK_DELAY_MS'], 5000, signal)
+    return integer(stdout.trim(), 'Effective SUMMARY_MOCK_DELAY_MS', 0, 60_000)
+  }
+  const recreateSummary = (delayMs: number) => {
+    const env = { ...process.env, SUMMARY_MOCK_DELAY_MS: String(delayMs) }
+    return compose(['up', '-d', '--no-deps', '--force-recreate', '--no-build', 'summary-worker'], ioMs, undefined, env)
+  }
+
+  const getQueues = async (signal: AbortSignal) => {
+    const columns = ['name', 'messages_ready', 'messages_unacknowledged', 'consumers']
+    const { stdout } = await compose(['exec', '-T', 'rabbitmq', 'rabbitmqctl', '-q', 'list_queues', '--no-table-headers', ...columns], 10_000, signal)
+    const rows = new Map(stdout.split(/\r?\n/).map(line => {
+      const [queue, ...values] = line.trim().split(/\s+/)
+      return [queue, values]
+    }))
+    return workQueues.map(name => {
+      const row = rows.get(name)
+      if (!row || row.length !== 3 || !row.every(field => /^\d+$/.test(field))) {
+        throw new Error(`Queue metrics unavailable for ${name}; check that the pipeline has started`)
+      }
+      return { name, ready: Number(row[0]), unacknowledged: Number(row[1]), consumers: Number(row[2]) }
+    })
+  }
+  const queuesIdle = (queues: Awaited<ReturnType<typeof getQueues>>) => queues.every(q => q.ready === 0 && q.unacknowledged === 0 && q.consumers === 1)
+  const pause = async (started: number, signal: AbortSignal, interval = pollMs) => {
+    await sleep(Math.max(0, interval - (performance.now() - started)), undefined, { signal })
+  }
+
+  const waitForSummaryConsumer = async (phase: string, signal: AbortSignal) => {
+    for (;;) {
+      signal.throwIfAborted()
+      const started = performance.now()
+      const queues = await getQueues(signal).catch(error => {
+        trace('observation_failed', { label: 'summary_consumer_readiness', phase, error: message(error) })
+        return []
+      })
+      signal.throwIfAborted()
+      if (queues.find(q => q.name === 'documents.post-extraction')?.consumers === 1) {
+        trace('summary_consumer_ready', { phase })
+        return
+      }
+      await pause(started, signal)
+    }
+  }
+  const switchSummaryDelay = async (phase: string, delayMs: number, signal?: AbortSignal) => {
+    // Let Compose finish a transition before attempting to restore the previous worker.
+    signal?.throwIfAborted()
+    await recreateSummary(delayMs)
+    const bounded = (ms: number) => signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
+    const effectiveDelayMs = await readSummaryDelay(bounded(5000))
+    trace('summary_delay_observed', { phase, delayMs: effectiveDelayMs })
+    if (effectiveDelayMs !== delayMs) throw new Error(`Expected summary delay ${delayMs} ms, observed ${effectiveDelayMs} ms`)
+    await waitForSummaryConsumer(phase, bounded(ioMs))
+    return effectiveDelayMs
+  }
+
   // One statement gives a consistent sample and can observe a future batch without querying per job.
   const snapshot = async (ids: string[], label: string) => {
+    const started = stamp()
     try {
       const { rows } = await db!.query<DocState>(`
         SELECT d.id, d.status, d.validation_reason,
@@ -137,8 +202,8 @@ const main = async () => {
           ) s), '[]') AS summaries
         FROM documents d WHERE d.id = ANY($1::uuid[])`, [ids])
       const observed = stamp()
-      trace('db_snapshot', { label, observed, ids, documents: rows })
-      return { rows, observed }
+      trace('db_snapshot', { label, started, observed, ids, documents: rows })
+      return { rows, started, observed }
     } catch (error) {
       trace('observation_failed', { label, ids, error: message(error) })
       throw error
@@ -146,6 +211,7 @@ const main = async () => {
   }
 
   try {
+    await saveRun()
     dotenv.config({ path: join(root, '.env'), quiet: true })
     const env = z.object({
       API_BASE_URL: z.url().optional(),
@@ -172,18 +238,12 @@ const main = async () => {
     const pdf = await readFile(input)
     const git = async (...args: string[]) => (await exec('git', args, { cwd: root, timeout: 5000 })).stdout.trim()
     const [commit, porcelain] = await Promise.all([git('rev-parse', 'HEAD'), git('status', '--porcelain')])
-    const metadata = {
-      mode,
-      project,
-      runStarted,
-      commit,
-      dirty: Boolean(porcelain),
-      host: { platform: platform(), release: release(), arch: arch(), logicalCpusAvailable: availableParallelism(), memoryBytes: totalmem(), node: process.version },
-      input: { path: relative(root, input), bytes: pdf.length, sha256: createHash('sha256').update(pdf).digest('hex') },
-      settings: { timeoutMs, recoveryMs, pollMs, holdMs, ioMs, bucket: env.S3_BUCKET },
-    }
-    const saveMetadata = (runtime?: object) => writeFile(join(output, 'metadata.json'), `${JSON.stringify({ ...metadata, runtime }, null, 2)}\n`)
-    await saveMetadata()
+    run.commit = commit
+    run.dirty = Boolean(porcelain)
+    run.host = { platform: platform(), release: release(), arch: arch(), logicalCpusAvailable: availableParallelism(), memoryBytes: totalmem(), node: process.version }
+    run.input = { path: relative(root, input), bytes: pdf.length, sha256: createHash('sha256').update(pdf).digest('hex') }
+    run.settings.bucket = env.S3_BUCKET
+    await saveRun()
 
     const getBrokerState = async (signal?: AbortSignal) => {
       const { stdout } = await exec('docker', ['inspect', '--format', '{{json .State}}', brokerId!], { cwd: root, timeout: 5000, signal })
@@ -192,23 +252,12 @@ const main = async () => {
     }
 
     const getIdleState = async (signal: AbortSignal) => {
-      const columns = ['name', 'messages_ready', 'messages_unacknowledged', 'consumers']
-      const { stdout } = await compose(['exec', '-T', 'rabbitmq', 'rabbitmqctl', '-q', 'list_queues', '--no-table-headers', ...columns], 10_000, signal)
-      const queues = workQueues.map(name => {
-        const row = stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/)).find(([queue]) => queue === name)
-        if (!row || row.length !== 4 || !row.slice(1).every(field => /^\d+$/.test(field))) {
-          throw new Error(`Queue metrics unavailable for ${name}; check that the pipeline has started`)
-        }
-        return { name, ready: Number(row[1]), unacknowledged: Number(row[2]), consumers: Number(row[3]) }
-      })
+      const queues = await getQueues(signal)
       const { rows } = await pool.query<{ unpublished: boolean }>('SELECT EXISTS (SELECT 1 FROM outbox_events WHERE published_at IS NULL) AS unpublished')
       const unpublished = rows[0]!.unpublished
-      return { queues, unpublished, idle: !unpublished && queues.every(q => q.ready === 0 && q.unacknowledged === 0 && q.consumers === 1) }
+      return { queues, unpublished, idle: !unpublished && queuesIdle(queues) }
     }
 
-    const pause = async (started: number, signal: AbortSignal) => {
-      await sleep(Math.max(0, pollMs - (performance.now() - started)), undefined, { signal })
-    }
     const waitForIdle = async () => {
       const signal = deadline(ioMs)
       for (;;) {
@@ -220,7 +269,7 @@ const main = async () => {
       }
     }
 
-    const request = (url: string, options?: RequestInit) => fetch(url, { ...options, redirect: 'error', signal: deadline(ioMs) })
+    const request = (url: string, options?: RequestInit, signal = deadline(ioMs)) => fetch(url, { ...options, redirect: 'error', signal })
     const prepare = async (job: Job) => {
       const create = await request(`${api}/documents/uploads`, {
         method: 'POST',
@@ -233,7 +282,7 @@ const main = async () => {
       }
       const { documentId, upload } = uploadResponse.parse(await create.json())
       job.documentId = documentId
-      trace('upload_created', { phase: job.phase, documentId, httpStatus: create.status })
+      trace('upload_created', { phase: job.phase, slot: job.slot, documentId, httpStatus: create.status })
       // Avoid recording the signed URL or S3 error response body.
       const put = await request(upload.url, { method: upload.method, headers: upload.headers, body: pdf })
       await put.body?.cancel()
@@ -241,11 +290,14 @@ const main = async () => {
       if (!put.ok) throw new Error(`PUT PDF: HTTP ${put.status}`)
     }
 
-    const confirm = async (job: Job) => {
-      const confirmation: Confirmation = { started: stamp(), accepted: false }
+    const confirm = async (job: Job, limit?: AbortSignal) => {
+      const signal = limit ? AbortSignal.any([limit, deadline(ioMs)]) : deadline(ioMs)
+      const confirmation: NonNullable<Job['confirmation']> = { started: stamp(), accepted: false }
       job.confirmation = confirmation
       try {
-        const response = await request(`${api}/documents/${job.documentId}/complete-upload`, { method: 'POST' })
+        const pending = request(`${api}/documents/${job.documentId}/complete-upload`, { method: 'POST' }, signal)
+        trace('confirmation_started', { phase: job.phase, slot: job.slot, documentId: job.documentId, started: confirmation.started })
+        const response = await pending
         confirmation.httpStatus = response.status
         const text = await response.text()
         confirmation.bodyRead = stamp()
@@ -260,7 +312,8 @@ const main = async () => {
         confirmation.accepted = true
       } catch (error) {
         // JSON parser errors can quote arbitrary response text; keep the trace to the selected fields.
-        job.error = error instanceof SyntaxError ? `Complete upload: invalid JSON (HTTP ${confirmation.httpStatus})` : message(error)
+        const detail = error instanceof SyntaxError ? `Complete upload: invalid JSON (HTTP ${confirmation.httpStatus})` : message(error)
+        job.error = job.error ? `${job.error}; ${detail}` : detail
       } finally {
         trace('upload_confirmation', { phase: job.phase, documentId: job.documentId, ...confirmation, error: job.error })
       }
@@ -308,11 +361,11 @@ const main = async () => {
       }
     }
 
-    const verifyArtifacts = async (job: Job, row: Summary) => {
+    const verifyArtifacts = async (job: Job, row: Summary, includeExtraction = true) => {
       const prefix = `documents/${job.documentId}`
       const summaryKey = `${prefix}/summaries/${row.extraction_event_id}/summary.json`
       const extractionKey = `${prefix}/extractions/${row.extraction_event_id}/docling.json`
-      job.artifacts = { summary: false, extraction: false }
+      job.artifacts = { summary: false, extraction: includeExtraction ? false : undefined }
       if (row.document_id !== job.documentId || row.storage_bucket !== env.S3_BUCKET || row.storage_key !== summaryKey) {
         throw new Error('Unexpected summary artifact reference in DB')
       }
@@ -337,7 +390,7 @@ const main = async () => {
       }
       const checks = await Promise.allSettled([
         verify('summary', summaryKey, expectedSummary),
-        verify('extraction', extractionKey, expectedExtraction),
+        includeExtraction ? verify('extraction', extractionKey, expectedExtraction) : undefined,
       ])
       for (const check of checks) if (check.status === 'rejected') throw check.reason
     }
@@ -374,17 +427,24 @@ const main = async () => {
       if (!health.ok || (await health.json() as { status?: string }).status !== 'ok') throw new Error(`API health check failed (HTTP ${health.status})`)
     }
     const [summaryDelay, doclingTimeout, composeVersion] = await Promise.all([
-      compose(['exec', '-T', 'summary-worker', 'printenv', 'SUMMARY_MOCK_DELAY_MS'], 5000, stopped.signal),
+      readSummaryDelay(stopped.signal),
       compose(['exec', '-T', 'docling-worker', 'printenv', 'DOCLING_TIMEOUT_SECONDS'], 5000, stopped.signal),
       compose(['version', '--short'], 5000, stopped.signal),
       checkApi(),
       s3.send(new HeadBucketCommand({ Bucket: env.S3_BUCKET }), { abortSignal: deadline(ioMs) }),
       snapshot([], 'preflight_schema'),
     ])
-    await saveMetadata({ composeVersion: composeVersion.stdout.trim(), summaryMockDelayMs: Number(summaryDelay.stdout.trim()), doclingTimeoutSeconds: Number(doclingTimeout.stdout.trim()), brokerId })
+    run.runtime = { composeVersion: composeVersion.stdout.trim(), summaryMockDelayMs: summaryDelay, doclingTimeoutSeconds: Number(doclingTimeout.stdout.trim()), brokerId }
+    await saveRun()
     const preflight = await getIdleState(deadline(ioMs))
     trace('preflight', { brokerId, brokerState, ...preflight })
     if (!preflight.idle) throw new Error('Pipeline is not idle or does not have exactly one consumer per work queue; see preflight trace')
+    if (mode === 'p1') {
+      await Promise.all(workers.map(async service => {
+        const { stdout } = await compose(['ps', '--status', 'running', '-q', service], 5000, stopped.signal)
+        if (!/^[a-f0-9]{12,64}$/.test(stdout.trim())) throw new Error(`P1 requires exactly one running ${service} container`)
+      }))
+    }
 
     const runHealthy = async (job: Job) => runJob(job, async () => {
       await prepare(job)
@@ -394,13 +454,144 @@ const main = async () => {
       await verifyArtifacts(job, result)
       console.log(`${job.phase}: verified document ${job.documentId}`)
     })
+
+    const runBurst = async (condition: Condition, batchJobs: Job[]) => {
+      const { phase, delayMs } = condition
+      stopped.signal.throwIfAborted()
+      trace('summary_recreate_requested', { phase, delayMs })
+      restoreSummaryDelay = summaryDelay
+      condition.effectiveDelayMs = await switchSummaryDelay(phase, delayMs, stopped.signal)
+
+      const rejectJob = (job: Job, error: string) => {
+        job.error = job.error ? `${job.error}; ${error}` : error
+        trace('job_failed', { phase, slot: job.slot, documentId: job.documentId, error: job.error })
+      }
+      await Promise.all(batchJobs.map(job => prepare(job).catch(error => rejectJob(job, `Prepare upload: ${message(error)}`))))
+      stopped.signal.throwIfAborted()
+      if (batchJobs.some(job => job.error)) {
+        condition.error = 'Could not prepare the full batch; no confirmations were sent'
+        for (const job of batchJobs) if (!job.error) rejectJob(job, condition.error)
+        return true
+      }
+
+      const samplerDone = new AbortController()
+      const sampleQueues = async (signal: AbortSignal) => {
+        const started = stamp()
+        try {
+          const queues = await getQueues(signal)
+          const observed = stamp()
+          trace('queue_snapshot', { phase, started, observed, queues })
+          return { started, observed, queues }
+        } catch (error) {
+          if (!samplerDone.signal.aborted) trace('queue_sample_failed', { phase, started, error: message(error) })
+        }
+      }
+      const baseline = await sampleQueues(deadline(10_000))
+      if (baseline && !queuesIdle(baseline.queues)) throw new Error(`${phase}: active queues are not idle before the burst`)
+      stopped.signal.throwIfAborted()
+      const timeout = AbortSignal.timeout(timeoutMs)
+      const signal = AbortSignal.any([stopped.signal, timeout])
+      const sampling = AbortSignal.any([signal, samplerDone.signal])
+      let latest = baseline
+      const preBurstSampleStart = baseline?.started.monotonicMs ?? performance.now()
+      const sampler = (async () => {
+        let started = preBurstSampleStart
+        while (!sampling.aborted) {
+          await pause(started, sampling, queuePollMs).catch(error => {
+            if (!sampling.aborted) throw error
+          })
+          if (sampling.aborted) return
+          started = performance.now()
+          latest = await sampleQueues(sampling)
+        }
+      })()
+      let confirmationsDone = false
+      const confirmations = Promise.all(batchJobs.map(job => confirm(job, signal))).then(() => { confirmationsDone = true })
+      condition.burstStarted = batchJobs[0]?.confirmation?.started
+      trace('burst_started', { phase, started: condition.burstStarted, size: batchJobs.length })
+
+      const ids = batchJobs.map(job => job.documentId!)
+      const terminalFailures = new Set<string>()
+      let settledAt: Stamp | undefined
+      try {
+        while (!signal.aborted) {
+          const started = performance.now()
+          const sample = await snapshot(ids, `${phase}_poll`).catch(() => undefined)
+          if (sample && !signal.aborted) {
+            const rows = new Map(sample.rows.map(row => [row.id, row]))
+            for (const job of batchJobs) {
+              const row = rows.get(job.documentId!)
+              observeResult(job, row, sample.observed)
+              if (!row || job.result || terminalFailures.has(row.id)) continue
+              if (row.status === 'rejected' || row.status === 'validation_failed') {
+                terminalFailures.add(row.id)
+                rejectJob(job, `Validation ${row.status}: ${row.validation_reason ?? 'no reason reported'}`)
+              } else if (row.status === 'pending_upload' && job.confirmation?.bodyRead &&
+                job.confirmation.httpStatus && job.confirmation.httpStatus >= 400 && job.confirmation.httpStatus < 500) {
+                terminalFailures.add(row.id)
+              }
+            }
+            if (confirmationsDone && batchJobs.every(job => job.result || terminalFailures.has(job.documentId!))) {
+              settledAt ??= sample.observed
+              // Require a fresh idle queue sample after settlement and then a DB read with no unpublished batch events.
+              if (latest && latest.started.monotonicMs >= settledAt.monotonicMs && latest.observed.monotonicMs <= sample.started.monotonicMs &&
+                queuesIdle(latest.queues) && sample.rows.length === ids.length && sample.rows.every(row => row.outbox.every(event => event.published_at !== null))) {
+                condition.drained = true
+                trace('burst_drained', { phase, queueObserved: latest.observed, databaseObserved: sample.observed })
+                break
+              }
+            }
+          }
+          await pause(started, signal).catch(error => {
+            if (!signal.aborted) throw error
+          })
+        }
+      } finally {
+        samplerDone.abort()
+        await Promise.all([sampler, confirmations])
+      }
+      stopped.signal.throwIfAborted()
+      if (!condition.drained) {
+        condition.deadlineReached = timeout.aborted
+        condition.error = 'Batch deadline expired before results and queue/outbox drain were confirmed'
+        trace('burst_deadline', { phase, error: condition.error })
+        for (const job of batchJobs) {
+          if (!job.result && !terminalFailures.has(job.documentId!)) rejectJob(job, 'No summary row observed by the batch deadline')
+        }
+      }
+      await Promise.all(batchJobs.map(async job => {
+        if (job.result) await verifyArtifacts(job, job.result.row, false).catch(error => rejectJob(job, message(error)))
+      }))
+      if (batchJobs.some(job => !job.confirmation?.accepted || !job.artifacts?.summary)) condition.error ??= 'One or more jobs were not accepted or verified'
+      return Boolean(condition.drained)
+    }
+
     await runHealthy(jobs[0]!)
     await waitForIdle()
 
+    if (mode === 'p1') {
+      for (const condition of conditions) {
+        condition.status = 'running'
+        trace('condition_started', { phase: condition.phase, delayMs: condition.delayMs })
+        await saveRun()
+        let safeToContinue = false
+        try {
+          safeToContinue = await runBurst(condition, jobs.filter(job => job.phase === condition.phase))
+        } catch (error) {
+          condition.error = message(error)
+        }
+        condition.status = condition.error ? 'failed' : 'passed'
+        trace('condition_finished', { ...condition })
+        await saveRun()
+        console.log(`${condition.phase}: ${condition.status}${condition.error ? ` — ${condition.error}` : ''}`)
+        if (!safeToContinue) break
+      }
+      const errors = conditions.flatMap(condition => condition.error ? [`${condition.phase}: ${condition.error}`] : [])
+      if (errors.length) throw new Error(errors.join('; '))
+    }
+
     if (mode === 'p0') {
-      const healthy: Job = { phase: 'healthy' }
-      const outage: Job = { phase: 'outage' }
-      jobs.push(healthy, outage)
+      const [, healthy, outage] = jobs as [Job, Job, Job]
       await runHealthy(healthy)
       await waitForIdle()
       await runJob(outage, async () => {
@@ -499,6 +690,23 @@ const main = async () => {
         .catch(error => trace('observation_failed', { label: 'compose_logs', error: message(error) })),
     ])
   } finally {
+    if (restoreSummaryDelay !== undefined) {
+      const issued = stamp()
+      const phase = 'restore'
+      const restoration: NonNullable<NonNullable<Run['p1']>['restoration']> = { delayMs: restoreSummaryDelay, issued, status: 'failed' }
+      run.p1!.restoration = restoration
+      trace('summary_recreate_requested', { phase, delayMs: restoreSummaryDelay, issued })
+      try {
+        await switchSummaryDelay(phase, restoreSummaryDelay)
+        restoration.status = 'restored'
+      } catch (error) {
+        restoration.error = message(error)
+        failure ??= `Summary worker restoration failed: ${restoration.error}`
+        console.error(`Restore the worker manually: SUMMARY_MOCK_DELAY_MS=${restoreSummaryDelay} docker compose -f compose.yaml -p ${project} up -d --no-deps --force-recreate --no-build summary-worker`)
+      }
+      restoration.finished = stamp()
+      trace('summary_restoration_finished', { ...restoration })
+    }
     if (restoreNeeded) {
       const issued = stamp()
       try {
@@ -516,18 +724,12 @@ const main = async () => {
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)
     if (stopped.signal.aborted) failure ??= message(stopped.signal.reason)
-    const measured = jobs.filter(job => job.phase !== 'warmup')
-    const denominator = mode === 'p0' ? 2 : 0
-    const observed = measured.filter(job => job.result).length
-    const verified = measured.filter(job => job.artifacts?.summary && job.artifacts.extraction).length
-    await writeFile(join(output, 'result.json'), `${JSON.stringify({
-      ok: !failure,
-      failure,
-      jobs,
-      experiment,
-      counts: { measuredPlanned: denominator, summariesObserved: observed, bothArtifactsVerified: verified },
-    }, null, 2)}\n`)
-    if (denominator) console.log(`Measured jobs: ${observed}/${denominator} summaries observed; ${verified}/${denominator} both artifacts verified`)
+    run.status = failure ? 'failed' : 'passed'
+    run.failure = failure
+    run.finished = stamp()
+    trace('run_finished', { status: run.status, failure })
+    await saveRun()
+    await writeEvidence(output)
     if (failure) process.exitCode = 1
   }
 }
