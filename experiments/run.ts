@@ -46,7 +46,7 @@ const main = async () => {
   const { values, positionals: [mode, ...rest] } = parseArgs({
     allowPositionals: true,
     options: {
-      input: { type: 'string', default: join(root, 'tests/test.pdf') },
+      input: { type: 'string' },
       project: { type: 'string' },
       'allow-broker-stop': { type: 'boolean' },
       'timeout-seconds': { type: 'string', default: '360' },
@@ -61,7 +61,8 @@ const main = async () => {
   if (values.help) {
     console.log('Usage: npx --no-install tsx experiments/run.ts <smoke|p0|p1> --project <isolated-name> [--input <pdf>] [--timeout-seconds 360]\n'
       + 'P0: --allow-broker-stop [--recovery-seconds 180]\n'
-      + 'P1: [--batch 5] [--normal-ms 1500] [--slow-ms 15000] [--reverse]')
+      + 'P1: [--batch 5] [--normal-ms 1500] [--slow-ms 15000] [--reverse]\n'
+      + 'Default input: experiments/fixtures/p1.pdf for P1; tests/test.pdf for smoke and P0')
     return
   }
   if ((mode !== 'smoke' && mode !== 'p0' && mode !== 'p1') || rest.length) throw new Error('Choose smoke, p0, or p1; see --help')
@@ -77,7 +78,7 @@ const main = async () => {
   const normalMs = integer(values['normal-ms'] ?? '1500', '--normal-ms', 0, 60_000)
   const slowMs = integer(values['slow-ms'] ?? '15000', '--slow-ms', 0, 60_000)
   if (slowMs <= normalMs) throw new Error('--slow-ms must be greater than --normal-ms')
-  const input = resolve(values.input)
+  const input = values.input === undefined ? join(root, mode === 'p1' ? 'experiments/fixtures/p1.pdf' : 'tests/test.pdf') : resolve(values.input)
 
   const base = join(root, 'experiments/results')
   await mkdir(base, { recursive: true })
@@ -475,11 +476,13 @@ const main = async () => {
       }
 
       const samplerDone = new AbortController()
+      let lastQueueSample: { observed: Stamp, queues: Awaited<ReturnType<typeof getQueues>> } | undefined
       const sampleQueues = async (signal: AbortSignal) => {
         const started = stamp()
         try {
           const queues = await getQueues(signal)
           const observed = stamp()
+          lastQueueSample = { observed, queues }
           trace('queue_snapshot', { phase, started, observed, queues })
           return { started, observed, queues }
         } catch (error) {
@@ -513,11 +516,13 @@ const main = async () => {
       const ids = batchJobs.map(job => job.documentId!)
       const terminalFailures = new Set<string>()
       let settledAt: Stamp | undefined
+      let lastDbSample: Awaited<ReturnType<typeof snapshot>> | undefined
       try {
         while (!signal.aborted) {
           const started = performance.now()
           const sample = await snapshot(ids, `${phase}_poll`).catch(() => undefined)
           if (sample && !signal.aborted) {
+            lastDbSample = sample
             const rows = new Map(sample.rows.map(row => [row.id, row]))
             for (const job of batchJobs) {
               const row = rows.get(job.documentId!)
@@ -553,8 +558,14 @@ const main = async () => {
       stopped.signal.throwIfAborted()
       if (!condition.drained) {
         condition.deadlineReached = timeout.aborted
-        condition.error = 'Batch deadline expired before results and queue/outbox drain were confirmed'
-        trace('burst_deadline', { phase, error: condition.error })
+        const observed = batchJobs.filter(job => job.result).length
+        const unpublished = lastDbSample?.rows.reduce((total, row) => total + row.outbox.filter(event => event.published_at === null).length, 0)
+        const database = lastDbSample ? { observed: lastDbSample.observed, documents: lastDbSample.rows.length, unpublished } : null
+        const queueState = lastQueueSample?.queues.map(q => `${q.name}: ${q.ready} ready, ${q.unacknowledged} in flight`).join('; ')
+        condition.error = `Batch deadline expired: ${observed}/${batchJobs.length} summaries observed; drain not confirmed`
+        trace('burst_deadline', { phase, error: condition.error, lastQueueSample, database })
+        console.error(`Last sampled queues: ${queueState ?? 'unavailable'}. Unpublished batch outbox rows: ${unpublished ?? 'unavailable'}.`)
+        console.error('The deadline stops observation, not processing. Let the submitted work drain before retrying; see compose.log for worker failures.')
         for (const job of batchJobs) {
           if (!job.result && !terminalFailures.has(job.documentId!)) rejectJob(job, 'No summary row observed by the batch deadline')
         }

@@ -21,4 +21,5 @@
 |       | 4 | AI summary mock connected to rabbitmq after extraction |
 | 7.12  | 2 | Experimenting with rabbitmq failures and restarts |
 | 8.12  | 3 | Slow consumer experimentation and experiment result persistence |
-| total | 49 | |
+| 9.12  | 2 | Experiment changes and re-experimentation |
+| total | 51 | |

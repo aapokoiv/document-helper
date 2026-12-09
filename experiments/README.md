@@ -28,8 +28,8 @@ Run the commands below from `document-helper/`, using Node 24, Git, and Docker w
 ## Run
 
 ```sh
-npx --no-install tsx experiments/run.ts smoke --input tests/test.pdf --project dochelper-exp
-npx --no-install tsx experiments/run.ts p0 --input tests/test.pdf --project dochelper-exp --allow-broker-stop
+npx --no-install tsx experiments/run.ts smoke --input tests/small-test.pdf --project dochelper-exp
+npx --no-install tsx experiments/run.ts p0 --input tests/small-test.pdf --project dochelper-exp --allow-broker-stop
 ```
 
 - Start with `smoke`: it verifies the full pipeline, including the mock `summary.json` and matching `docling.json`. Each invocation starts with an unmeasured warm-up. Warm-up may take longer on a cold Docling cache. Use `--timeout-seconds` to adjust the warm-up/control summary wait (default 360 s).
@@ -41,20 +41,28 @@ npx --no-install tsx experiments/run.ts p0 --input tests/test.pdf --project doch
 Start with this pilot:
 
 ```sh
-npx --no-install tsx experiments/run.ts p1 --input tests/test.pdf --project dochelper-exp --batch 5 --normal-ms 1500 --slow-ms 15000
+npx --no-install tsx experiments/run.ts p1 --project dochelper-exp --batch 5 --normal-ms 1500 --slow-ms 15000 --input tests/small-test.pdf
 ```
+
+P1 defaults to `experiments/fixtures/p1.pdf`, a one-page text PDF, so serial Docling extraction is less likely to dominate the run. Use `--input` to override it. The larger `tests/test.pdf` can hit Docling's per-document timeout; raising the runner's batch deadline does not change that worker limit.
 
 The runner recreates only `summary-worker` for each condition, verifies the effective delay and the consumer, then prepares and PUTs the whole batch before confirming it concurrently. It samples the work queues about every two seconds and polls the batch's database rows about once a second. `--timeout-seconds` also sets the per-burst deadline for observing results and drain; summary artifact checks have a separate deadline. If drain cannot be confirmed after a submitted burst, the next condition isn't started.
 
 If the pilot shows no queue buildup, you can retry it with a longer `--slow-ms` (up to 60000) or a smaller PDF. A zero sampled backlog is a valid outcome. Keep the fixture, burst size, and delays identical for the comparison runs. Use `--reverse` to run a second pair with the slow condition first:
 
 ```sh
-npx --no-install tsx experiments/run.ts p1 --input tests/test.pdf --project dochelper-exp --batch 5 --normal-ms 1500 --slow-ms 15000 --reverse
+npx --no-install tsx experiments/run.ts p1 --project dochelper-exp --batch 5 --normal-ms 1500 --slow-ms 15000 --reverse
 ```
 
 Each invocation prints an `experiments/results/…` directory with `run.json`, `events.jsonl`, `results.csv`, and `summary.md`. Events are written as the run progresses; CSV and Markdown are generated when it exits. Use the same CLI for smoke, pilots, and comparison runs.
 
 ### If something fails
+
+If P1 times out, already accepted documents can still be queued or processing. Check `compose.log` in the run directory for worker errors. Before retrying, wait for the three active queues to have zero ready and zero unacknowledged messages (ignore completed and dead-letter queues):
+
+```sh
+docker compose -f compose.yaml -p dochelper-exp exec -T rabbitmq rabbitmqctl -q list_queues name messages_ready messages_unacknowledged consumers
+```
 
 Don't restart services while the runner is observing the experiment. Workers may exit and be restarted by the stack's `unless-stopped` policy during P0. On a handled failure or Ctrl+C, the runner attempts to restore RabbitMQ for P0 or the original summary worker setting for P1. If the runner is killed or cleanup fails, restore the affected service yourself:
 
