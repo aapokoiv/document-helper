@@ -1,0 +1,4 @@
+condition,slot,document_id,confirm_started_utc,http_status,returned_status,accepted,confirmation_ms,summary_observed_utc,observed_result_ms,summary_verified,extraction_verified,failure
+"warmup","","8e1974f9-32d9-4bcd-8fa9-4d929949f5eb","2026-12-09T09:06:08.251Z","200","uploaded","true","12.40488700000003","2026-12-09T09:06:17.267Z","9015.967825","true","true",""
+"healthy","","075b646f-fd54-4399-8e12-ee4d069bc190","2026-12-09T09:06:21.778Z","200","uploaded","true","12.769220000000132","2026-12-09T09:06:30.791Z","9013.437067000003","true","true",""
+"outage","","ace3eeb8-7f43-4308-b920-4f8d8465f9a8","2026-12-09T09:06:33.851Z","200","uploaded","true","15.148572999998578","2026-12-09T09:06:54.896Z","21045.647836999997","true","true",""

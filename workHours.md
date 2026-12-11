@@ -22,4 +22,5 @@
 | 7.12  | 2 | Experimenting with rabbitmq failures and restarts |
 | 8.12  | 3 | Slow consumer experimentation and experiment result persistence |
 | 9.12  | 2 | Experiment changes and re-experimentation |
-| total | 51 | |
+| 11.12 | 2 | Architecture graphs and experiment upload |
+| total | 53 | |

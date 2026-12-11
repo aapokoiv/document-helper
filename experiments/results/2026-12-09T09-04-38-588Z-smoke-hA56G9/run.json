@@ -1,0 +1,80 @@
+{
+  "mode": "smoke",
+  "project": "dochelper-exp",
+  "runStarted": {
+    "utc": "2026-12-09T09:04:38.588Z",
+    "monotonicMs": 224.244587
+  },
+  "status": "passed",
+  "settings": {
+    "timeoutMs": 360000,
+    "recoveryMs": 180000,
+    "pollMs": 1000,
+    "holdMs": 5000,
+    "ioMs": 30000,
+    "bucket": "documents"
+  },
+  "jobs": [
+    {
+      "phase": "warmup",
+      "documentId": "2fc99655-6e50-4b55-921b-9dab33c942c3",
+      "confirmation": {
+        "started": {
+          "utc": "2026-12-09T09:04:39.353Z",
+          "monotonicMs": 988.605136
+        },
+        "accepted": true,
+        "httpStatus": 200,
+        "bodyRead": {
+          "utc": "2026-12-09T09:04:39.365Z",
+          "monotonicMs": 1000.769212
+        },
+        "durationMs": 12.164076000000023,
+        "returnedStatus": "uploaded"
+      },
+      "result": {
+        "firstSeen": {
+          "utc": "2026-12-09T09:04:48.373Z",
+          "monotonicMs": 10008.21384
+        },
+        "row": {
+          "document_id": "2fc99655-6e50-4b55-921b-9dab33c942c3",
+          "extraction_event_id": "8e53f0bc-6dff-5da9-a6bd-a8c7c68a10dd",
+          "storage_bucket": "documents",
+          "storage_key": "documents/2fc99655-6e50-4b55-921b-9dab33c942c3/summaries/8e53f0bc-6dff-5da9-a6bd-a8c7c68a10dd/summary.json",
+          "completed_at": "2026-12-09T09:04:47.624+00:00"
+        },
+        "observedMs": 9019.608704
+      },
+      "artifacts": {
+        "summary": true,
+        "extraction": true
+      }
+    }
+  ],
+  "commit": "4d37987af406c63a42a879ebd10039276fef4c4d",
+  "dirty": true,
+  "host": {
+    "platform": "linux",
+    "release": "7.2.11-arch1-1",
+    "arch": "x64",
+    "logicalCpusAvailable": 12,
+    "memoryBytes": 15959265280,
+    "node": "v25.2.1"
+  },
+  "input": {
+    "path": "tests/small-test.pdf",
+    "bytes": 196503,
+    "sha256": "7ff981fb0e8e2def8091d708a277935ddc2db8d4694578f11ae0723e3e3651d4"
+  },
+  "runtime": {
+    "composeVersion": "5.6.1",
+    "summaryMockDelayMs": 1500,
+    "doclingTimeoutSeconds": 120,
+    "brokerId": "7cb0b5d7c2c481b6dc626f89af419f699d257343355efe20ea8947834a87970a"
+  },
+  "finished": {
+    "utc": "2026-12-09T09:04:51.834Z",
+    "monotonicMs": 13469.715203
+  }
+}

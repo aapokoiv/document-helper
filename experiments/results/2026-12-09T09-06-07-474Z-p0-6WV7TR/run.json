@@ -1,0 +1,178 @@
+{
+  "mode": "p0",
+  "project": "dochelper-exp",
+  "runStarted": {
+    "utc": "2026-12-09T09:06:07.474Z",
+    "monotonicMs": 227.173068
+  },
+  "status": "passed",
+  "settings": {
+    "timeoutMs": 360000,
+    "recoveryMs": 180000,
+    "pollMs": 1000,
+    "holdMs": 5000,
+    "ioMs": 30000,
+    "bucket": "documents"
+  },
+  "jobs": [
+    {
+      "phase": "warmup",
+      "documentId": "8e1974f9-32d9-4bcd-8fa9-4d929949f5eb",
+      "confirmation": {
+        "started": {
+          "utc": "2026-12-09T09:06:08.251Z",
+          "monotonicMs": 1003.880487
+        },
+        "accepted": true,
+        "httpStatus": 200,
+        "bodyRead": {
+          "utc": "2026-12-09T09:06:08.263Z",
+          "monotonicMs": 1016.285374
+        },
+        "durationMs": 12.40488700000003,
+        "returnedStatus": "uploaded"
+      },
+      "result": {
+        "firstSeen": {
+          "utc": "2026-12-09T09:06:17.267Z",
+          "monotonicMs": 10019.848312
+        },
+        "row": {
+          "document_id": "8e1974f9-32d9-4bcd-8fa9-4d929949f5eb",
+          "extraction_event_id": "3d8a7b36-ecae-596c-82d6-6eda0a6c0738",
+          "storage_bucket": "documents",
+          "storage_key": "documents/8e1974f9-32d9-4bcd-8fa9-4d929949f5eb/summaries/3d8a7b36-ecae-596c-82d6-6eda0a6c0738/summary.json",
+          "completed_at": "2026-12-09T09:06:16.791+00:00"
+        },
+        "observedMs": 9015.967825
+      },
+      "artifacts": {
+        "summary": true,
+        "extraction": true
+      }
+    },
+    {
+      "phase": "healthy",
+      "documentId": "075b646f-fd54-4399-8e12-ee4d069bc190",
+      "confirmation": {
+        "started": {
+          "utc": "2026-12-09T09:06:21.778Z",
+          "monotonicMs": 14530.809263
+        },
+        "accepted": true,
+        "httpStatus": 200,
+        "bodyRead": {
+          "utc": "2026-12-09T09:06:21.791Z",
+          "monotonicMs": 14543.578483
+        },
+        "durationMs": 12.769220000000132,
+        "returnedStatus": "uploaded"
+      },
+      "result": {
+        "firstSeen": {
+          "utc": "2026-12-09T09:06:30.791Z",
+          "monotonicMs": 23544.24633
+        },
+        "row": {
+          "document_id": "075b646f-fd54-4399-8e12-ee4d069bc190",
+          "extraction_event_id": "43e820f5-f612-58ab-99ae-70406bcaeb1d",
+          "storage_bucket": "documents",
+          "storage_key": "documents/075b646f-fd54-4399-8e12-ee4d069bc190/summaries/43e820f5-f612-58ab-99ae-70406bcaeb1d/summary.json",
+          "completed_at": "2026-12-09T09:06:30.055+00:00"
+        },
+        "observedMs": 9013.437067000003
+      },
+      "artifacts": {
+        "summary": true,
+        "extraction": true
+      }
+    },
+    {
+      "phase": "outage",
+      "documentId": "ace3eeb8-7f43-4308-b920-4f8d8465f9a8",
+      "confirmation": {
+        "started": {
+          "utc": "2026-12-09T09:06:33.851Z",
+          "monotonicMs": 26603.668782
+        },
+        "accepted": true,
+        "httpStatus": 200,
+        "bodyRead": {
+          "utc": "2026-12-09T09:06:33.866Z",
+          "monotonicMs": 26618.817355
+        },
+        "durationMs": 15.148572999998578,
+        "returnedStatus": "uploaded"
+      },
+      "result": {
+        "firstSeen": {
+          "utc": "2026-12-09T09:06:54.896Z",
+          "monotonicMs": 47649.316619
+        },
+        "row": {
+          "document_id": "ace3eeb8-7f43-4308-b920-4f8d8465f9a8",
+          "extraction_event_id": "abf9cb30-5be8-520e-b5dc-fd9ff898e392",
+          "storage_bucket": "documents",
+          "storage_key": "documents/ace3eeb8-7f43-4308-b920-4f8d8465f9a8/summaries/abf9cb30-5be8-520e-b5dc-fd9ff898e392/summary.json",
+          "completed_at": "2026-12-09T09:06:53.98+00:00"
+        },
+        "observedMs": 21045.647836999997
+      },
+      "artifacts": {
+        "summary": true,
+        "extraction": true
+      }
+    }
+  ],
+  "p0": {
+    "brokerStopped": {
+      "utc": "2026-12-09T09:06:33.851Z",
+      "monotonicMs": 26603.466012
+    },
+    "uploadEventId": "d7ecfdd0-00d9-4bbc-8018-a2a335c5915a",
+    "immediateUnpublished": true,
+    "heldUnpublished": true,
+    "brokerStillStopped": true,
+    "startRequested": {
+      "utc": "2026-12-09T09:06:38.884Z",
+      "monotonicMs": 31637.283031
+    },
+    "publicationSeen": {
+      "firstSeen": {
+        "utc": "2026-12-09T09:06:42.894Z",
+        "monotonicMs": 35646.949299
+      },
+      "publishedAt": "2026-12-09T09:06:42.065+00:00"
+    },
+    "brokerReady": {
+      "utc": "2026-12-09T09:06:44.907Z",
+      "monotonicMs": 37659.461919
+    },
+    "startToObservedResultMs": 16012.033587999998
+  },
+  "commit": "4d37987af406c63a42a879ebd10039276fef4c4d",
+  "dirty": true,
+  "host": {
+    "platform": "linux",
+    "release": "7.2.11-arch1-1",
+    "arch": "x64",
+    "logicalCpusAvailable": 12,
+    "memoryBytes": 15959265280,
+    "node": "v25.2.1"
+  },
+  "input": {
+    "path": "tests/small-test.pdf",
+    "bytes": 196503,
+    "sha256": "7ff981fb0e8e2def8091d708a277935ddc2db8d4694578f11ae0723e3e3651d4"
+  },
+  "runtime": {
+    "composeVersion": "5.6.1",
+    "summaryMockDelayMs": 1500,
+    "doclingTimeoutSeconds": 120,
+    "brokerId": "7cb0b5d7c2c481b6dc626f89af419f699d257343355efe20ea8947834a87970a"
+  },
+  "finished": {
+    "utc": "2026-12-09T09:06:54.904Z",
+    "monotonicMs": 47657.248076
+  }
+}

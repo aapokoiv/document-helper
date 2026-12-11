@@ -1,0 +1,2 @@
+condition,slot,document_id,confirm_started_utc,http_status,returned_status,accepted,confirmation_ms,summary_observed_utc,observed_result_ms,summary_verified,extraction_verified,failure
+"warmup","","2fc99655-6e50-4b55-921b-9dab33c942c3","2026-12-09T09:04:39.353Z","200","uploaded","true","12.164076000000023","2026-12-09T09:04:48.373Z","9019.608704","true","true",""
